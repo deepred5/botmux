@@ -242,12 +242,12 @@ describe.skipIf(process.platform === 'win32')('Codex executable version probe', 
     return path;
   }
 
-  it('only requests --version and resolves the executable behind a launcher symlink', async () => {
+  it('only requests --version through the named entry and fingerprints its target', async () => {
     const target = fixture('codex-cli 0.153.4');
     const alias = join(temporaryDirectory(), 'codex');
     symlinkSync(target, alias);
     const result = await probeCodexExecutable(alias);
-    expect(result.path).toBe(realpathSync(target));
+    expect(result.path).toBe(alias);
     expect(result.version).toBe('0.153.4');
     expect(result.fingerprint).toContain(realpathSync(target));
   });

@@ -1072,9 +1072,7 @@ export function prepareScratchSandboxDetailed(opts: PrepareScratchOpts): Scratch
   }
   for (const [k, v] of Object.entries(env)) args.push('--setenv', k, v);
   args.push('--chdir', cwdCanonical);
-  let execBin = opts.cliBin;
-  try { execBin = realpathSync(opts.cliBin); } catch { /* keep lexical; fails closed */ }
-  const command = [execBin, ...opts.cliArgs];
+  const command = [opts.cliBin, ...opts.cliArgs];
   let compactLaunch: ReturnType<typeof linuxIsolationLaunchViaArgsFile> | null = null;
   try {
     compactLaunch = opts.useBwrapArgsFile

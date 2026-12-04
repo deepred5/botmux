@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 
 const mocks = vi.hoisted(() => ({ homedir: vi.fn<() => string>(), resolve: vi.fn<(command: string) => string>() }));
 vi.mock('node:os', async importOriginal => ({ ...await importOriginal<typeof import('node:os')>(), homedir: mocks.homedir }));
-vi.mock('../src/adapters/cli/registry.js', () => ({ resolveCommandReal: mocks.resolve }));
+vi.mock('../src/adapters/cli/registry.js', () => ({ resolveCommandEntry: mocks.resolve }));
 
 import { resolveCodexUpgradeCommand } from '../src/services/codex-upgrade-target.js';
 

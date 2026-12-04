@@ -9,13 +9,12 @@ import { buildWrappedLaunch } from '../src/setup/cli-selection.js';
 import { installAidenCodexShim, writeAidenCodexShellConfigs } from '../src/services/aiden-codex-shim.js';
 import { sessionIdentityBinDir } from '../src/core/cli-identity.js';
 import {
-  canonicalHandoffPath,
   cliNameLink,
   defaultWrapperFsIo,
-  sandboxHandoffResolver,
   sandboxWrapperLaunchFrom,
   uncoveredWrapperDependencies,
   wrapperAutoAllowPaths,
+  wrapperEntryFiles,
   wrapperDependencies,
   type SandboxWrapperLaunch,
 } from '../src/core/sandbox-wrapper-launch.js';
@@ -102,7 +101,9 @@ function run(f: Fixture, launch: SandboxWrapperLaunch, opts: { alias?: boolean; 
   try {
     plan = prepareDirectSandbox({
       sessionId: 'session', dataDir: f.dataDir, policy, chdir: f.workspace, home: f.home,
-      cliBin: launch.bin, cliArgs: launch.args,
+      cliBin: launch.bin,
+      extraExecEntries: [launch.cliBin, ...wrapperEntryFiles(launch)],
+      cliArgs: launch.args,
       effectivePath: '/usr/bin:/bin',
       ...(opts.alias === false ? {} : { cliNameLink: cliNameLink(launch.cliBin, io) }),
     });
@@ -162,6 +163,26 @@ describe.skipIf(!canRunBwrap)('wrapperCli inside the file sandbox (real bwrap)',
     expect(r.out).not.toContain('CLI-RAN');
   });
 
+  it('runs a named dispatcher via parent and leaf symlinks without exposing sibling secrets', () => {
+    const install = join(f.root, 'dispatch'); mkdirSync(install);
+    const alias = join(f.root, 'dispatch-alias'); symlinkSync('dispatch', alias);
+    const dispatcher = join(install, 'dispatcher');
+    writeFileSync(dispatcher, '#!/bin/sh\n[ "${0##*/}" = codex ] || exit 126\n'
+      + 'cat "${0%/*}/config"\n'
+      + 'if cat "${0%/*}/secret" 2>/dev/null; then exit 19; fi\n', { mode: 0o755 });
+    symlinkSync('dispatcher', join(install, 'hop'));
+    symlinkSync('hop', join(install, 'codex'));
+    writeFileSync(join(install, 'config'), 'ENTRY-CONFIG');
+    writeFileSync(join(install, 'secret'), 'MUST-STAY-HIDDEN');
+    const entry = join(alias, 'codex');
+    const result = run(f, { wrapperCli: entry, bin: entry, args: [], cliBin: entry }, {
+      extraRules: [{ path: join(install, 'config'), access: 'readOnly', source: 'adapter' }],
+    });
+    expect(result.status, result.out).toBe(0);
+    expect(result.out).toContain('ENTRY-CONFIG');
+    expect(result.out).not.toContain('MUST-STAY-HIDDEN');
+  });
+
   it('runs the aiden x codex shim chain from a symlinked install dir and data dir', () => {
     // /link → /real for both the install tree and the botmux data root.
     const real = join(f.root, 'real');
@@ -177,13 +198,13 @@ describe.skipIf(!canRunBwrap)('wrapperCli inside the file sandbox (real bwrap)',
     writeFileSync(codex, '#!/bin/sh\necho "CODEX-ARGV: $*"\n');
     chmodSync(codex, 0o755);
     // The worker's sandboxed wiring: canonical identity data dir for the shim,
-    // canonical handoff resolver and REAL_BIN; PATH lookups stay lexical.
+    // executable handoffs retain their named entries.
     const shimDir = installAidenCodexShim(join(sessionIdentityBinDir(realpathSync(join(link, 'data')), 'sess'), 'aiden-codex'));
     const lexicalCodex = join(link, 'bin/codex');
     const launch = buildWrappedLaunch('aiden x codex',
       ['-c', 'shell_environment_policy.set.BOTMUX_SESSION_ID="s"', 'exec', 'hi'],
-      sandboxHandoffResolver(b => join(link, 'bin', b)),
-      { aidenCodexRealBin: canonicalHandoffPath(lexicalCodex), aidenCodexShimDir: shimDir,
+      b => join(link, 'bin', b),
+      { aidenCodexRealBin: lexicalCodex, aidenCodexShimDir: shimDir,
         requireAidenCodexShim: true, writeAidenShellConfigs: configs => writeAidenCodexShellConfigs(shimDir, configs) });
     expect(launch.bin).toBe(join(shimDir, 'launch'));
     const sandboxed = sandboxWrapperLaunchFrom({

@@ -1030,26 +1030,27 @@ describe('Codex archive lifecycle RPC', () => {
     await expect(setCodexAppThreadArchived({ threadId: 'native-thread', archived, codexHome: alias,
       codexBin: FAKE_CODEX, env: { ...env, FAKE_CODEX_THREAD_PATH: rollout }, timeoutMs: RPC_TIMEOUT_MS })).resolves.toBeUndefined();
   });
-  it('restores with the frozen executable after its temporary symlink disappears', async () => {
+  it.each(['removed', 'retargeted'])('restores with the frozen executable after its alias is %s', async change => {
     const { setCodexAppThreadArchived } = await import('../src/services/codex-app-threads.js');
     const dir = mkdtempSync(join(tmpdir(), 'botmux-bin-alias-')); tempDirs.push(dir);
     const alias = join(dir, 'codex'); symlinkSync(FAKE_CODEX, alias);
-    const frozenBin = freezeCodexCleanupLaunch('codex-app', process.execPath, ['--codex-bin', alias],
-      join(dir, 'source-codex-home'))!.codexBin;
+    const frozen = freezeCodexCleanupLaunch('codex-app', process.execPath, ['--codex-bin', alias],
+      join(dir, 'source-codex-home'))!;
     const env = fakeCodexEnv(dir);
     for (const folder of ['sessions', 'archived_sessions']) {
       mkdirSync(join(env.CODEX_HOME!, folder), { recursive: true });
       writeFileSync(join(env.CODEX_HOME!, folder, 'rollout.jsonl'), '{}');
     }
-    const opts = { threadId: 'native-thread', codexHome: env.CODEX_HOME!, codexBin: frozenBin, env, timeoutMs: RPC_TIMEOUT_MS };
+    const opts = { threadId: 'native-thread', ...frozen, codexHome: env.CODEX_HOME!, env, timeoutMs: RPC_TIMEOUT_MS };
     const { archiveCodexForCleanup, restoreCodexCleanupArchive } = await import('../src/services/codex-cleanup-archive.js');
     const row = { sessionId: 'mock-bin-recovery', status: 'closed', cliId: 'codex-app', backendType: 'tmux',
-      cliSessionId: opts.threadId, codexCleanupTarget: { threadId: opts.threadId, codexHome: opts.codexHome, codexBin: frozenBin } } as import('../src/types.js').Session;
+      cliSessionId: opts.threadId, codexCleanupTarget: { threadId: opts.threadId, ...frozen, codexHome: opts.codexHome } } as import('../src/types.js').Session;
     const rpc: typeof setCodexAppThreadArchived = request => setCodexAppThreadArchived({ ...request,
       env: { ...request.env, ...env, FAKE_CODEX_THREAD_PATH: join(env.CODEX_HOME!, request.archived ? 'sessions' : 'archived_sessions', 'rollout.jsonl') } });
     expect(await archiveCodexForCleanup(row, true, () => {}, rpc, async () => mockCleanupRelease(row))).toBeUndefined();
     expect(row.codexCleanupArchive?.state).toBe('archived');
     unlinkSync(alias);
+    if (change === 'retargeted') symlinkSync('/bin/false', alias);
     await expect(restoreCodexCleanupArchive(row, () => {}, rpc)).resolves.toBeUndefined();
     expect(row.codexCleanupArchive).toBeUndefined();
   });

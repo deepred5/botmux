@@ -1,3 +1,4 @@
+import { executableLinks } from '../../utils/executable-links.js';
 /**
  * Linux file sandbox: bwrap DIRECT mode (fs-policy three-tier whitelist).
  *
@@ -1267,6 +1268,8 @@ export function prepareDirectSandbox(opts: {
   home: string;
   cliBin: string;
   cliArgs: string[];
+  /** Named second-stage entries; link topology only, no additional grants. */
+  extraExecEntries?: readonly string[];
   /** Host-backed, per-session scratch directory already admitted by policy. */
   tempDir?: string;
   /** Final per-bot PATH; the session identity wrapper must precede real tools. */
@@ -1402,6 +1405,9 @@ export function prepareDirectSandbox(opts: {
   }
   const usrmergePaths = new Set(symlinks.map(link => link.path));
   for (const link of relocated.symlinks) if (!usrmergePaths.has(link.path)) symlinks.push(link);
+  for (const link of executableLinks([opts.cliBin, ...(opts.extraExecEntries ?? []), ...(opts.trustedBotmuxCommandPaths ?? [])])) {
+    if (!symlinks.some(existing => existing.path === link.path)) symlinks.push(link);
+  }
   const policy: FsPolicy = { ...opts.policy, rules: relocated.rules };
   if (opts.bytedcliBroker) {
     policy.rules = policy.rules.filter(rule => {
@@ -1700,17 +1706,8 @@ export function prepareDirectSandbox(opts: {
     args.push('--unsetenv', 'LARKSUITE_CLI_DATA_DIR');
   }
   for (const [k, v] of Object.entries(env)) args.push('--setenv', k, v);
-  // Canonicalize the CLI binary before execvp: on a symlinked-$HOME host
-  // (e.g. /home/u → /data00/home/u shared-drive mount) the worker hands us the
-  // lexical path (~/.local/bin/claude → /home/u/.local/bin/claude), but the
-  // sandbox only binds CANONICAL exec dirs (/data00/...). The lexical /home/u
-  // prefix does not exist in the fresh bwrap root, so bwrap's execvp fails with
-  // "No such file or directory" and the CLI never starts (pane dies instantly).
-  // realpath makes the exec target land on a bound path. Best-effort: an
-  // unresolvable path falls back to the lexical form (bwrap will fail-closed).
-  let execBin = opts.cliBin;
-  try { execBin = realpathSync(opts.cliBin); } catch { /* keep lexical; spawn fails closed */ }
-  const command = [execBin, ...opts.cliArgs];
+  // Preserve the command entry; aliases were recreated before policy mounts.
+  const command = [opts.cliBin, ...opts.cliArgs];
   let compactLaunch: ReturnType<typeof linuxIsolationLaunchViaArgsFile> | null = null;
   try {
     compactLaunch = opts.useBwrapArgsFile && !opts.networkPolicy

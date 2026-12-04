@@ -7,17 +7,12 @@ import { installAidenCodexShim } from '../src/services/aiden-codex-shim.js';
 import { sessionIdentityBinDir } from '../src/core/cli-identity.js';
 import {
   buildsSandboxWrapperLaunch,
-  canonicalHandoffPath,
-  sandboxHandoffResolver,
   sandboxWrapperLaunchFrom,
   wrapperLaunchWiring,
 } from '../src/core/sandbox-wrapper-launch.js';
 
-// The sandboxed wrapper launch must (a) exist whenever the wrapper rewrote
-// the launch, even if the binary stayed the same, and (b) carry only
-// sandbox-resolvable handoff paths: the file sandbox's fresh root binds
-// canonical paths, so a symlinked $HOME / install dir does not exist there
-// under its lexical name. Built with the same helpers the worker uses.
+// Wrappers keep their executable entries. The fresh-root sandbox reconstructs
+// aliases separately; generated shims and config files remain canonical.
 
 const roots: string[] = [];
 afterAll(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }); });
@@ -55,7 +50,7 @@ describe('sandboxed wrapper launch', () => {
       .toBeUndefined();
   });
 
-  it('P1-b/P1-c: shim bin, args[0], REAL_BIN and SHELL_CONFIG_FILE are all canonical', () => {
+  it('keeps generated shim/config paths canonical and native executable entries intact', () => {
     const { lexHome } = symlinkedHost();
     // The worker builds the shim dir from the sandbox's canonical identity data dir.
     const shimDir = installAidenCodexShim(join(sessionIdentityBinDir(realpathSync(join(lexHome, '.botmux/data')), 'sess'), 'aiden-codex'));
@@ -63,15 +58,15 @@ describe('sandboxed wrapper launch', () => {
     writeFileSync(cfg, 'shell_environment_policy.inherit=all\n');
     const launch = buildWrappedLaunch('aiden x codex',
       ['-c', 'shell_environment_policy.set.BOTMUX_SESSION_ID="s"', 'exec', 'hi'],
-      sandboxHandoffResolver(b => join(lexHome, '.local/bin', b)),   // PATH lookup is lexical
-      { aidenCodexRealBin: canonicalHandoffPath(join(lexHome, '.local/bin/codex')), aidenCodexShimDir: shimDir,
+      b => join(lexHome, '.local/bin', b),   // PATH lookup is lexical
+      { aidenCodexRealBin: join(lexHome, '.local/bin/codex'), aidenCodexShimDir: shimDir,
         requireAidenCodexShim: true, writeAidenShellConfigs: () => cfg });
     expect(launch.bin, 'shim branch entered').toBe(`${shimDir}/launch`);
     expect(isCanonical(launch.bin), 'bin').toBe(true);
     expect(isCanonical(launch.env!.BOTMUX_AIDEN_CODEX_SHELL_CONFIG_FILE!), 'CFG_FILE').toBe(true);
-    expect(isCanonical(launch.args[0]!), `args[0]: ${launch.args[0]}`).toBe(true);
-    expect(isCanonical(launch.env!.BOTMUX_AIDEN_CODEX_REAL_BIN!), `REAL_BIN: ${launch.env!.BOTMUX_AIDEN_CODEX_REAL_BIN}`).toBe(true);
-    // Only handoff paths change: CLI arguments are untouched.
+    expect(launch.args[0]).toBe(join(lexHome, '.local/bin/aiden'));
+    expect(launch.env!.BOTMUX_AIDEN_CODEX_REAL_BIN).toBe(join(lexHome, '.local/bin/codex'));
+    // CLI arguments are untouched.
     expect(launch.args.slice(1)).toEqual(['x', 'codex', 'exec', 'hi']);
   });
 
@@ -87,7 +82,7 @@ describe('sandboxed wrapper launch', () => {
     expect(buildsSandboxWrapperLaunch({ ...base, wrapperConfigured: false })).toBe(false);
   });
 
-  it('worker wiring: canonical shim dir, resolver and REAL_BIN inside the sandbox; lexical, untouched outside', () => {
+  it('worker wiring: canonical shim directory inside the sandbox, named entries everywhere', () => {
     const { lexHome } = symlinkedHost();
     const lexData = join(lexHome, '.botmux/data');
     const input = {
@@ -98,16 +93,13 @@ describe('sandboxed wrapper launch', () => {
     };
     const inside = wrapperLaunchWiring({ ...input, insideSandbox: true });
     expect(isCanonical(inside.shimDataDir!), 'shimDataDir').toBe(true);
-    expect(isCanonical(inside.binResolver('aiden')), 'resolver').toBe(true);
-    expect(isCanonical(inside.aidenCodexRealBin), 'REAL_BIN').toBe(true);
+    expect(inside.binResolver('aiden')).toBe(join(lexHome, '.local/bin/aiden'));
+    expect(inside.aidenCodexRealBin).toBe(join(lexHome, '.local/bin/codex'));
     const outside = wrapperLaunchWiring({ ...input, insideSandbox: false });
     expect(outside.shimDataDir).toBe(lexData);
     expect(outside.binResolver('aiden')).toBe(join(lexHome, '.local/bin/aiden'));
     expect(outside.aidenCodexRealBin).toBe(join(lexHome, '.local/bin/codex'));
   });
 
-  it('keeps bare names and unresolvable paths as given', () => {
-    expect(canonicalHandoffPath('codex')).toBe('codex');
-    expect(canonicalHandoffPath('/definitely/not/here')).toBe('/definitely/not/here');
-  });
+
 });

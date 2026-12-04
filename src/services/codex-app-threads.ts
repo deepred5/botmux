@@ -862,11 +862,19 @@ export async function readCodexAppThreadMetadata(
 /** Official app-server lifecycle RPC. Read the persisted path first to make
  * retries idempotent and to prove the exact storage scope before mutation. */
 export async function setCodexAppThreadArchived(opts: {
-  threadId: string; codexHome: string; codexBin: string; archived: boolean;
+  threadId: string; codexHome: string; codexBin: string; codexLaunchEntry?: string; archived: boolean;
   env?: NodeJS.ProcessEnv; timeoutMs?: number;
 }): Promise<void> {
   const timeoutMs = opts.timeoutMs ?? 3000;
-  const client = new CodexAppServerProbe(resolveCommand(opts.codexBin), opts.codexHome,
+  // Prefer the named entry only while it still reaches the frozen install.
+  // A removed/rotated alias must not redirect recovery or strand native installs.
+  let launchEntry = opts.codexBin;
+  if (opts.codexLaunchEntry && isAbsolute(opts.codexLaunchEntry)) {
+    try {
+      if (realpathSync(opts.codexLaunchEntry) === opts.codexBin) launchEntry = opts.codexLaunchEntry;
+    } catch { /* fall back to the frozen executable, never re-resolve PATH */ }
+  }
+  const client = new CodexAppServerProbe(resolveCommand(launchEntry), opts.codexHome,
     { ...opts.env, CODEX_HOME: opts.codexHome });
   try {
     await client.initialize(timeoutMs);

@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { isNewerVersion } from '../core/update-check.js';
+import { darwinReadExecutableImage } from '../utils/darwin-libproc.js';
 import { readProcessStartIdentity } from '../utils/process-identity.js';
 import { readCmdline } from '../core/session-discovery.js';
 import { parseWrapperCliEntry } from '../utils/local-dev-update.js';
@@ -27,10 +28,10 @@ export interface CodexProcess extends CodexExecutable {
 export async function probeCodexExecutable(path: string): Promise<CodexExecutable> {
   const real = realpathSync(path);
   const stat = statSync(real);
-  const { stdout } = await exec(real, ['--version'], { timeout: 5_000, maxBuffer: 16_384 });
+  const { stdout } = await exec(path, ['--version'], { timeout: 5_000, maxBuffer: 16_384 });
   const version = /^codex-cli\s+(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)/m.exec(stdout)?.[1];
   if (!version) throw new Error('Executable did not identify itself as Codex');
-  return { path: real, version, fingerprint: `${real}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}` };
+  return { path, version, fingerprint: `${real}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}` };
 }
 
 export interface ProcessRow { pid: number; ppid: number; command: string }
@@ -67,6 +68,39 @@ export async function readUpgradeProcessTable(): Promise<ProcessRow[]> {
   return rows;
 }
 
+class CodexLauncherProcessError extends Error {}
+
+/** Read-only version observation may skip a stable proxy with a verified native
+ * descendant. Upgrade inspection remains strict: an unknown parent is not safe
+ * to replace just because its child identifies itself as Codex. */
+export async function probeCodexProcessTree(tree: readonly ProcessRow[], allowLauncherAncestors = false): Promise<CodexProcess[]> {
+  const launchers: ProcessRow[] = [];
+  const results = await Promise.all(tree.filter(isCodexProcess).map(async row => {
+    try { return await probeRunningCodex(row); }
+    catch (error) {
+      if (!allowLauncherAncestors || !(error instanceof CodexLauncherProcessError)) throw error;
+      launchers.push(row);
+      return undefined;
+    }
+  }));
+  const native = results.filter((row): row is CodexProcess => row !== undefined);
+  const byPid = new Map(tree.map(row => [row.pid, row]));
+  for (const launcher of launchers) {
+    const hasNativeDescendant = native.some(child => {
+      const visited = new Set<number>();
+      let parent = byPid.get(child.pid)?.ppid;
+      while (parent !== undefined && !visited.has(parent)) {
+        if (parent === launcher.pid) return true;
+        visited.add(parent);
+        parent = byPid.get(parent)?.ppid;
+      }
+      return false;
+    });
+    if (!hasNativeDescendant) throw new Error('Named Codex launcher has no verified native descendant');
+  }
+  return native;
+}
+
 export async function probeRunningCodex(row: ProcessRow): Promise<CodexProcess> {
   const started = readProcessStartIdentity(row.pid);
   if (!started) throw new Error('Codex process identity is unavailable');
@@ -82,15 +116,35 @@ export async function probeRunningCodex(row: ProcessRow): Promise<CodexProcess> 
     if (!version) throw new Error('Running process did not identify itself as Codex');
     const stat = statSync(path);
     executable = { path: readlinkSync(path), version, fingerprint: `${stat.dev}:${stat.ino}` };
-  } else {
-    executable = await probeCodexExecutable(path);
+  } else if (process.platform === 'darwin') {
+    // ps comm may retain a Volta/PATH alias even after exec. Probe the mapped
+    // native image, not a launcher that could select a newer installed version.
+    const image = darwinReadExecutableImage(row.pid);
+    if (!image) throw new Error('Running Codex executable image is unavailable');
+    const matchesImage = () => {
+      const stat = statSync(image.path, { bigint: true });
+      return String(stat.dev) === image.dev && String(stat.ino) === image.ino;
+    };
+    if (!matchesImage()) throw new Error('Running Codex executable image was replaced');
+    let probeError: unknown;
+    let probed: CodexExecutable | undefined;
+    try { probed = await probeCodexExecutable(image.path); } catch (error) { probeError = error; }
+    const after = darwinReadExecutableImage(row.pid);
+    if (!after || after.procStart !== image.procStart || after.dev !== image.dev || after.ino !== image.ino
+        || after.path !== image.path || !matchesImage()) throw new Error('Running Codex executable image changed during inspection');
     // An in-place replacement cannot tell us the old process's version on macOS.
     // Leave it alone instead of calling the replacement's version "running".
     const born = Date.parse(started);
-    if (!Number.isFinite(born) || statSync(executable.path).mtimeMs > born + 1_000) {
+    if (!Number.isFinite(born) || statSync(image.path).mtimeMs > born + 1_000) {
       throw new Error('Running Codex executable changed after process start');
     }
-  }
+    if (readProcessStartIdentity(row.pid) !== started) throw new Error('Codex process changed during inspection');
+    if (!probed) {
+      if (basename(image.path) !== 'codex') throw new CodexLauncherProcessError('Named Codex process is a launcher', { cause: probeError });
+      throw probeError;
+    }
+    executable = probed;
+  } else { throw new Error('Running Codex executable inspection is unsupported on this platform'); }
   if (readProcessStartIdentity(row.pid) !== started) throw new Error('Codex process changed during inspection');
   const observedProcess = { ...executable, pid: row.pid, started };
   observedProcesses.set(row.pid, observedProcess);

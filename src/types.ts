@@ -1345,7 +1345,7 @@ export interface Session {
   /** CLI-native resume id when it differs from botmux's sessionId (for example Codex thread id). */
   cliSessionId?: string;
   /** Worker-proven local Codex identity; absent on historical sessions. */
-  codexCleanupTarget?: { threadId: string; codexHome: string; codexBin: string };
+  codexCleanupTarget?: { threadId: string; codexHome: string; codexBin: string; codexLaunchEntry?: string };
   /** Written before archive RPC; retained on uncertain failures for safe recovery. */
   codexCleanupArchive?: { threadId: string; state: 'pending' | 'archived'; release?: import('./services/codex-cleanup-release.js').CodexCleanupRelease };
   /**

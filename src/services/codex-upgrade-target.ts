@@ -1,7 +1,7 @@
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, sep } from 'node:path';
-import { resolveCommandReal } from '../adapters/cli/registry.js';
+import { resolveCommandEntry } from '../adapters/cli/registry.js';
 
 export interface CodexUpgradeCommandOptions {
   cliPathOverride?: string;
@@ -15,7 +15,7 @@ export interface CodexUpgradeCommandOptions {
 export function resolveCodexUpgradeCommand(options: CodexUpgradeCommandOptions = {}): string {
   if (options.cliPathOverride !== undefined
       || (options.cliRuntime && options.cliRuntime.source !== 'official')) {
-    return resolveCommandReal(options.cliPathOverride ?? 'codex');
+    return resolveCommandEntry(options.cliPathOverride ?? 'codex');
   }
 
   // Installation belongs to the host user, not a bot's redirected CODEX_HOME.
@@ -25,7 +25,7 @@ export function resolveCodexUpgradeCommand(options: CodexUpgradeCommandOptions =
   try {
     lstatSync(current);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return resolveCommandReal('codex');
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return resolveCommandEntry('codex');
     throw new Error('Cannot inspect the managed Codex current installation', { cause: error });
   }
 
@@ -39,7 +39,7 @@ export function resolveCodexUpgradeCommand(options: CodexUpgradeCommandOptions =
         || !statSync(target).isFile()) {
       throw new Error('Managed current is not a releases/<release>/bin/codex executable');
     }
-    return resolveCommandReal(target);
+    return resolveCommandEntry(target);
   } catch (error) {
     throw new Error(`Cannot select the managed Codex upgrade target: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }

@@ -56,52 +56,19 @@ export const defaultWrapperFsIo = (which: (name: string) => string | undefined):
   which,
 });
 
-/**
- * A handoff path the sandbox will exec or open: canonical, because the file
- * sandbox's fresh root binds canonical paths only (a symlinked $HOME or
- * install dir does not exist there under its lexical name). Unresolvable
- * values (bare names, missing files) are kept as given.
- */
-export function canonicalHandoffPath(p: string, realpath: (p: string) => string = realpathSync): string {
-  if (!isAbsolute(p)) return p;
-  try { return realpath(p); } catch { return p; }
-}
-
-/** Wrapper-binary resolver for a launch that runs inside the sandbox. The
- *  resolver's output is only ever the launch program or the shim → wrapper
- *  handoff, never a CLI argument, so canonicalising it changes no CLI argv. */
-export function sandboxHandoffResolver(
-  resolve: (bin: string) => string,
-  realpath: (p: string) => string = realpathSync,
-): (bin: string) => string {
-  return bin => canonicalHandoffPath(resolve(bin), realpath);
-}
-
-/**
- * The three path choices a wrapper launch makes, in one place so the worker's
- * wiring is testable: where the aiden shim lives, how wrapper binaries are
- * resolved, and which real CLI the shim hands off to. Inside the sandbox all
- * three must be canonical (the fresh root binds canonical paths only); an
- * unsandboxed launch keeps its exact lexical paths.
- */
+/** Sandbox wrappers retain executable entries just like ordinary launches.
+ * The namespace exposes their links; permissions use canonical targets. */
 export function wrapperLaunchWiring(input: {
   insideSandbox: boolean;
-  /** Lexical SESSION_DATA_DIR. */
   sessionDataDir: string | undefined;
-  /** The worker's identity data dir (canonical under the sandbox). */
   identityDataDir: string | undefined;
   resolveBin: (bin: string) => string;
   realCliBin: string;
-  realpath?: (p: string) => string;
 }): { shimDataDir: string | undefined; binResolver: (bin: string) => string; aidenCodexRealBin: string } {
-  const realpath = input.realpath ?? realpathSync;
-  if (!input.insideSandbox) {
-    return { shimDataDir: input.sessionDataDir, binResolver: input.resolveBin, aidenCodexRealBin: input.realCliBin };
-  }
   return {
-    shimDataDir: input.identityDataDir,
-    binResolver: sandboxHandoffResolver(input.resolveBin, realpath),
-    aidenCodexRealBin: canonicalHandoffPath(input.realCliBin, realpath),
+    shimDataDir: input.insideSandbox ? input.identityDataDir : input.sessionDataDir,
+    binResolver: input.resolveBin,
+    aidenCodexRealBin: input.realCliBin,
   };
 }
 

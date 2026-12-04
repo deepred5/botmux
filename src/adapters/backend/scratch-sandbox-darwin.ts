@@ -715,9 +715,7 @@ export function prepareMacScratchSandboxDetailed(opts: PrepareMacScratchOpts): M
   });
   writeFileSync(profilePath, lines.join('\n') + '\n', { mode: 0o600 });
 
-  let execBin: string;
-  try { execBin = realpathSync(opts.cliBin); } catch { execBin = opts.cliBin; }
-  const args = ['-f', profilePath, execBin, ...remapMacScratchCliArgs(opts.cliArgs, homeReal, homeCloneRoot)];
+  const args = ['-f', profilePath, opts.cliBin, ...remapMacScratchCliArgs(opts.cliArgs, homeReal, homeCloneRoot)];
 
   const meta: MacScratchMeta = {
     v: 2,
